@@ -3,53 +3,54 @@ Keystore API Client
 
 Установка
 ------------
-Устанавливать рекомендуется через composer выполнив:
+Для установки версии `1.1.x` выполните команду Composer.
 
-    composer require keystore-api/keystore-client-php "~1.0.0"
+    composer require keystore-api/keystore-client-php "~1.1.0"
 
 Использование
 -----
 
-### Аутентификация
+### Аутентификация HMAC
 
-- Аутентификация осуществляется через API-ключ
-- Параметр для этого ключа называется "key"
-- API-ключ доступен в разделе "Настройки" аккаунта
+Начиная с версии `1.1.0` клиент поддерживает подписанные запросы с ключом HMAC.
+
+Для выпуска ключа HMAC нужен активный доступ к API. В личном кабинете откройте «Настройки API» (`/customer/settings/api`) и нажмите «Выпустить ключ HMAC». Сохраните идентификатор ключа и секрет. Если ключ уже выпущен, используйте показанный идентификатор и ранее сохранённый секрет. Секрет показывается один раз. Если он потерян, нажмите «Перевыпустить ключ HMAC» и обновите оба значения в интеграции. Прежний ключ HMAC перестаёт работать сразу после перевыпуска.
 
 ### Начало работы
 
-#### Полный вариант
+Подставьте адрес API по HTTPS и свои реквизиты вместо тестовых значений.
 
 ```php
-$key = '<secret>';
-$baseUrl = 'https://<domain>';
+use keystore\KeystoreClientFactory;
 
-// Создание объекта аутентификации
-$auth = new AuthApiKey($key);
-// Создание HTTP клиента
-$client = new HttpGuzzleClient($baseUrl);
-// Создание HTTP провайдера данных
-$provider = new HttpApiProvider($httpClient, $auth);
-// Создание сервиса
-$service = new KeystoreClient($provider);
+$baseUrl = 'https://api.example.test';
+$keyId = '0123456789abcdef';
+$secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+$service = KeystoreClientFactory::create($baseUrl, $keyId, $secret);
 ```
 
-#### Сокращенный вариант
+Чтобы настроить транспорт, создайте его отдельно и передайте в фабрику.
 
 ```php
-$key = '<secret>';
-$baseUrl = 'https://<domain>';
+use keystore\AuthHmac;
+use keystore\clients\HttpGuzzleClient;
 
-// Создание сервиса
-$service = KeystoreClientFactory::create($baseUrl, $key);
+$auth = new AuthHmac($keyId, $secret);
+$httpClient = new HttpGuzzleClient($baseUrl);
+$service = KeystoreClientFactory::http($httpClient, $auth);
 ```
+
+Клиент проверяет TLS-сертификат по умолчанию. Если API использует частный центр сертификации, укажите путь к его CA-файлу в опции `verify` при создании `HttpGuzzleClient`.
+
+Для существующих интеграций доступен вызов `KeystoreClientFactory::create($baseUrl, $apiKey)`. Он передаёт `key` в параметрах GET или в JSON-теле POST.
+
+Функция `signedApiRequest()` для прямых запросов приведена на странице `/developer#auth` вашего сайта API. Для неё нужен PHP 7.3 или новее с cURL. Сам PHP-клиент поддерживает PHP 5.6 и новее.
 
 ### Список атрибутов
 
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->attributeList();
 ```
 
@@ -58,7 +59,6 @@ $result = $service->attributeList();
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->categoryList();
 ```
 
@@ -67,7 +67,6 @@ $result = $service->categoryList();
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->groupList();
 ```
 
@@ -81,7 +80,6 @@ $params
     ->setCategoryId(1)
     ->setPerPage(100);
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->groupList($params);
 ```
 
@@ -90,7 +88,6 @@ $result = $service->groupList($params);
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->productList();
 ```
 
@@ -109,15 +106,42 @@ $params
     ->setPage(2) // Установка страницы (пагинация)
     ->setPerPage(100);
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->productList($params);
+```
+
+#### Следующая страница
+
+В обоих примерах замените `7` на ID категории, для которой запрос возвращает хотя бы три товара. Сохраните фильтры и размер страницы. Если `data._links.next.href` отсутствует, для выбранного фильтра второй страницы нет.
+
+```php
+use keystore\commands\ProductSearchParams;
+
+$params = (new ProductSearchParams())->setCategoryId(7)->setPerPage(2)->setPage(1);
+$first = $service->productList($params);
+if ($first->getMeta()->getCurrentPage() < $first->getMeta()->getPageCount()) {
+    $second = $service->productList($params->setPage(2));
+}
+```
+
+Для прямого запроса на PHP 7.3 или новее используйте `signedApiRequest()` из `/developer#auth`. Возьмите путь и параметры из `data._links.next.href` и подпишите новый GET-запрос.
+
+```php
+$first = signedApiRequest($baseUrl, $keyId, $secret, 'GET', '/api/v1/product/list', [
+    'category_id' => 7,
+    'per-page' => 2,
+]);
+$next = $first['data']['_links']['next']['href'] ?? null;
+if ($next !== null) {
+    $url = parse_url($next);
+    parse_str($url['query'] ?? '', $query);
+    $second = signedApiRequest($baseUrl, $keyId, $secret, 'GET', $url['path'], $query);
+}
 ```
 
 #### Пример получения всех товаров
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $params = new ProductSearchParams();
 $params
     ->setOnlyInStock(true)
@@ -148,7 +172,6 @@ do {
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->productView(1);
 ```
 
@@ -157,7 +180,6 @@ $result = $service->productView(1);
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->productTopList();
 ```
 
@@ -166,26 +188,25 @@ $result = $service->productTopList();
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->userBalance();
 ```
 
 ### Создание заказа
 
-Опционально можно передать `idempotenceId` - обычно это ID заказа в вашей системе.
-
-Если заказ от вас с таким idempotenceId уже создан,
-то вместо создания нового будет возвращена информация о существующем заказе.
-
+Задайте и сохраните уникальный `idempotence_id` при первом запросе, например номер заказа в вашей системе. Если ответ потерялся, повторите вызов с теми же данными заказа и идентификатором, даже если меняете способ вызова. Для новой покупки задайте другой идентификатор. PHP-клиент и `signedApiRequest()` создают свежие подпись и `X-API-Nonce` при каждой отправке.
 
 ```php
-...
+use keystore\commands\OrderCreateParams;
 
-$params = new OrderCreateParams(1, 5);
-$params->setIdempotenceId('your-order-id');
+$order = (new OrderCreateParams(1542, 1))->setIdempotenceId('test-order-42');
+$result = $service->orderCreate($order);
+```
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
-$result = $service->orderCreate($params);
+Та же покупка прямым запросом с функцией из `/developer#auth`.
+
+```php
+$order = ['product' => 1542, 'quantity' => 1, 'idempotence_id' => 'test-order-42'];
+$result = signedApiRequest($baseUrl, $keyId, $secret, 'POST', '/api/v1/order/create', [], $order, true);
 ```
 
 ### Получение статуса заказа
@@ -193,7 +214,6 @@ $result = $service->orderCreate($params);
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->orderStatus(1);
 ```
 
@@ -213,22 +233,23 @@ $result = $service->orderStatus(1);
 ```php
 ...
 
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->orderDownload(1);
 ```
 
 ### Создание и получение информации по заказу
 
+Если ID заказа уже известен, повторите только `$service->orderDownload($id)`.
+Если `awaitOrderCreate()` завершился ошибкой до получения ID, повторите вызов с исходным `idempotence_id`.
+
 ```php
 ...
 
-$params = new OrderCreateParams(1, 5);
+$params = (new OrderCreateParams(1542, 1))->setIdempotenceId('test-order-42');
 
 // Создание заказа и получение информации о нем
 // В ответ возвращается один из объектов:
 // OrderCreatedInterface - если заказ создан, но не обработан (имеет статус PENDING)
 // OrderDetailInterface - если заказ создан и обработан (имеет статус OK)
-$service = KeystoreClientFactory::create($baseUrl, $key);
 $result = $service->awaitOrderCreate($params);
 ```
 
@@ -260,13 +281,18 @@ $result = $service->awaitOrderCreate($params);
 | Ошибка авторизации        | UnauthorizedException      |
 | Ошибка запроса            | BadRequestException        |
 | Ресурс не найден   | NotFoundException        |
+| Перенаправление, HTTP 429 или 5xx в режиме HMAC | ApiHttpException |
+
+У `ApiHttpException` метод `getStatus()` возвращает исходный HTTP-статус, а `getMessage()` — сообщение ошибки.
+При `429` или `503` повторите исходную операцию позже с теми же параметрами. При создании заказа сохраните прежний `idempotence_id`.
+При перенаправлении на другой хост, схему или порт обновите адрес API в настройках клиента. Если сервер перенаправляет на другой путь, попросите администратора API настроить прямой доступ к маршруту.
 
 HTTP клиент
 -----
 
 ### Использование своего HTTP клиента
 
-По умолчанию запросы отправляются через Guzzle. Для подключения своего HTTP клиента:
+По умолчанию запросы отправляет и подписывает `HttpGuzzleClient`. Фабрика только передаёт реквизиты в транспорт. Собственный HTTP-клиент должен сам поддерживать `AuthHmac` и подписывать подготовленные запросы. Транспорт, который передаёт `getAuthKey()` как параметр `key`, работает с прежним ключом API через `AuthApiKey`.
 
 ```php
 // Создание своего HTTP клиента

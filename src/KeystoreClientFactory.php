@@ -26,12 +26,13 @@ class KeystoreClientFactory
      * Упрощенное создание клиента на основе HTTP поставщика данных
      *
      * @param string $baseUrl
-     * @param string $key
+     * @param string $key Старый API-ключ или публичный идентификатор ключа HMAC.
+     * @param string|null $secret Секрет HMAC для публичного идентификатора.
      * @return KeystoreClient
      */
-    public static function create($baseUrl, $key)
+    public static function create($baseUrl, $key, $secret = null)
     {
-        $auth = new AuthApiKey($key);
+        $auth = $secret === null ? new AuthApiKey($key) : new AuthHmac($key, $secret);
         $client = new HttpGuzzleClient($baseUrl);
 
         return self::http($client, $auth);

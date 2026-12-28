@@ -54,6 +54,20 @@ class OrderCreateParams extends AbstractRequestParams
     }
 
     /**
+     * Сохраняет допустимый идентификатор «0», который удаляет общий фильтр пустых значений.
+     * @return array
+     */
+    public function toArray()
+    {
+        $params = parent::toArray();
+        if ($this->idempotenceId === '0') {
+            $params['idempotence_id'] = $this->idempotenceId;
+        }
+
+        return $params;
+    }
+
+    /**
      * @param string|null $promoCode
      * @return OrderCreateParams
      */
